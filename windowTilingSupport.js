@@ -28,6 +28,16 @@ export class WindowTilingSupport {
 
     }
 
+    // The tiled-pair link (_tile_match_awsm / windowAboutToResize) is only torn
+    // down on an explicit untile grab-op, never when a window simply closes. So
+    // these callbacks can fire native ops (raise/move_resize_frame) on a window
+    // that has already been unmanaged, which SIGSEGVs gnome-shell. Re-check first.
+    static _isWindowAlive(metaWindow) {
+        return metaWindow
+            && metaWindow.get_compositor_private() != null
+            && metaWindow.get_monitor() >= 0;
+    }
+
     static prepareToTile(metaWindow, window_tiling) {
         if (!window_tiling) return;
         if (!this._settings.get_boolean('restore-window-tiling')) return;
@@ -44,10 +54,15 @@ export class WindowTilingSupport {
             const raisedId = metaWindow.connect('raised', () => {
                 const raisedTogether = this._settings.get_boolean('raise-windows-together');
                 if (raisedTogether) {
+                    if (!this._isWindowAlive(windowAboutToResize)) return;
                     const anotherWindowRaisedId = this._signalsConnectedMap.get(windowAboutToResize);
-                    windowAboutToResize.block_signal_handler(anotherWindowRaisedId);
-                    windowAboutToResize.raise();
-                    windowAboutToResize.unblock_signal_handler(anotherWindowRaisedId);
+                    if (anotherWindowRaisedId) {
+                        windowAboutToResize.block_signal_handler(anotherWindowRaisedId);
+                        windowAboutToResize.raise();
+                        windowAboutToResize.unblock_signal_handler(anotherWindowRaisedId);
+                    } else {
+                        windowAboutToResize.raise();
+                    }
                 }
             });
             this._signalsConnectedMap.set(metaWindow, raisedId);
@@ -74,6 +89,8 @@ export class WindowTilingSupport {
         if (!this._settings.get_boolean('restore-window-tiling')) return;
 
         this._sizeChangedId = grabbedWindow.connect('size-changed', () => {
+            if (!this._isWindowAlive(windowAboutToResize)) return;
+
             const grabbedWindowRect = grabbedWindow.get_frame_rect();
             const windowAboutToResizeRect = windowAboutToResize.get_frame_rect();
             const grabbedWindowOnLeftSide = grabbedWindowRect.x < windowAboutToResizeRect.x;

@@ -258,6 +258,8 @@ export const MoveSession = class {
     }
 
     _changeWorkspace(metaWindow, desktop_number) {
+        if (!this._isWindowRestorable(metaWindow)) return;
+
         const currentFocusedWindow = global.display.get_focus_window();
         metaWindow.change_workspace_by_index(desktop_number, false);
         if (currentFocusedWindow === metaWindow && !Main.layoutManager._inOverview) {
