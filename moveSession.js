@@ -316,7 +316,22 @@ export const MoveSession = class {
         }
     }
 
+    /**
+     * A window being unmanaged (closing) reports monitor -1 and trips mutter's
+     * `!window->unmanaging` / `which_monitor >= 0` assertions, which then crash
+     * gnome-shell in meta_window_wayland_update_main_monitor. The restore runs
+     * async (first-frame/shown/notify::title), so a window can close across an
+     * `await`; re-check it is still restorable before any native geometry/state op.
+     */
+    _isWindowRestorable(metaWindow) {
+        return metaWindow
+            && metaWindow.get_compositor_private() != null
+            && metaWindow.get_monitor() >= 0;
+    }
+
     _restoreWindowState(metaWindow, saved_window_session) {
+        if (!this._isWindowRestorable(metaWindow)) return;
+
         // window state
         const window_state = saved_window_session.window_state;
         if (window_state.is_above) {
@@ -359,6 +374,8 @@ export const MoveSession = class {
      * @see https://help.gnome.org/users/gnome-help/stable/shell-windows-maximize.html.en
      */
     _restoreWindowGeometry(metaWindow, saved_window_session) {
+        if (!this._isWindowRestorable(metaWindow)) return;
+
         let delay = false;
         const window_state = saved_window_session.window_state;
         const savedMetaMaximized = window_state.meta_maximized;
@@ -400,6 +417,10 @@ export const MoveSession = class {
     }
 
     _moveResizeFrame(metaWindow, saved_window_session) {
+        // Guarded because this also runs from a 500ms delayed timeout, by which
+        // point the window may have closed.
+        if (!this._isWindowRestorable(metaWindow)) return;
+
         const window_position = saved_window_session.window_position;
         if (window_position.provider === 'Meta') {
             const to_x = window_position.x_offset;
