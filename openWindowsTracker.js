@@ -638,7 +638,13 @@ export const OpenWindowsTracker = class {
         if (this._signals && this._signals.length) {
             this._signals.forEach(([id, obj]) => {
                 if (id && obj) {
-                    obj.disconnect(id);
+                    // obj may be a disposed window, or id may already have been
+                    // self-disconnected inside its own callback; guard both.
+                    try {
+                        obj.disconnect(id);
+                    } catch (e) {
+                        // already disconnected / object gone
+                    }
                 }
             });
             this._signals = null;

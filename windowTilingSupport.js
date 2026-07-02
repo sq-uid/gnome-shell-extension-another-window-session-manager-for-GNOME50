@@ -88,6 +88,11 @@ export class WindowTilingSupport {
         
         if (!this._settings.get_boolean('restore-window-tiling')) return;
 
+        // A previous grab may have left a size-changed handler connected (e.g. an
+        // interrupted grab where grab-op-end didn't clear it); drop it first so the
+        // single _sizeChangedId field doesn't leak the old handler.
+        this._disconnectSizeChangedSignal();
+        this._sizeChangedWindow = grabbedWindow;
         this._sizeChangedId = grabbedWindow.connect('size-changed', () => {
             if (!this._isWindowAlive(windowAboutToResize)) return;
 
@@ -146,11 +151,21 @@ export class WindowTilingSupport {
             this._signals.emit('window-untiled', grabbedWindow, anotherTilingWindow);
         }
 
-        if (this._sizeChangedId) {
-            grabbedWindow.disconnect(this._sizeChangedId);
-            this._sizeChangedId = 0;
-        }
+        this._disconnectSizeChangedSignal();
 
+    }
+
+    static _disconnectSizeChangedSignal() {
+        if (this._sizeChangedId && this._sizeChangedWindow) {
+            // The window may already be disposed; guard the disconnect.
+            try {
+                this._sizeChangedWindow.disconnect(this._sizeChangedId);
+            } catch (e) {
+                // window already gone; the handler died with it
+            }
+        }
+        this._sizeChangedId = 0;
+        this._sizeChangedWindow = null;
     }
 
     static _getWindowAboutToResize(window_tiling) {
@@ -188,7 +203,12 @@ export class WindowTilingSupport {
     static _disconnectRaisedSignals() {
         if (this._signalsConnectedMap) {
             this._signalsConnectedMap.forEach((id, obj) => {
-                obj.disconnect(id);
+                // obj may be a closed/disposed window; guard the disconnect.
+                try {
+                    obj.disconnect(id);
+                } catch (e) {
+                    // window already gone; the handler died with it
+                }
             });
             this._signalsConnectedMap.clear();
         }
@@ -204,6 +224,8 @@ export class WindowTilingSupport {
         this._disconnectRaisedSignals();
 
         this._signalsConnectedMap = null;
+
+        this._disconnectSizeChangedSignal();
 
         if (this._grabOpBeginId) {
             global.display.disconnect(this._grabOpBeginId);

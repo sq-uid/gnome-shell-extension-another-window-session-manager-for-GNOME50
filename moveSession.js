@@ -133,7 +133,7 @@ export const MoveSession = class {
     async _restoreMonitor(metaWindow, saved_window_session) {
         const currentMonitorIndex = metaWindow.get_monitor();
         // -1 if the window has been recently unmanaged and does not have a monitor
-        if (currentMonitorIndex === -1) {
+        if (currentMonitorIndex === -1 || metaWindow.get_compositor_private() == null) {
             return Promise.resolve(metaWindow);
         }
 
@@ -176,16 +176,29 @@ export const MoveSession = class {
         }
 
         if (toMonitorIndex != null) {
-            return new Promise((resolve, reject) => {
+            return new Promise((resolve) => {
                 // MetaWindow.move_to_monitor() can no longer be assumed to have updated the monitor on return, as under wayland
                 // Wait for the monitor change to take effect
                 // See: https://gitlab.gnome.org/GNOME/gnome-shell/-/commit/1cb01ec5b139da136cac665fc705e4ddd1d926a1
+                let timeoutId = 0;
                 const id = global.display.connect('window-entered-monitor',
                     (dsp, num, w) => {
-                        if (w === metaWindow)
-                            global.display.disconnect(id);
+                        // Only resolve for our window; resolving on any window
+                        // continued the restore before the move settled and, if
+                        // this window never entered, leaked the handler forever.
+                        if (w !== metaWindow) return;
+                        global.display.disconnect(id);
+                        if (timeoutId) GLib.Source.remove(timeoutId);
                         resolve(metaWindow);
                     });
+                // Fallback: if the window closes or never reaches the target
+                // monitor, disconnect and unblock the restore chain instead of hanging.
+                timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 2000, () => {
+                    global.display.disconnect(id);
+                    timeoutId = 0;
+                    resolve(metaWindow);
+                    return GLib.SOURCE_REMOVE;
+                });
                 metaWindow.move_to_monitor(toMonitorIndex);
             });
         }

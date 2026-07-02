@@ -126,6 +126,9 @@ class AwsIndicator extends PanelMenu.Button {
         }
         
         let metaWindowActor = metaWindow.get_compositor_private();
+        // The window may have closed during the await above; without its actor
+        // there is nothing to connect first-frame to.
+        if (!metaWindowActor) return;
         // https://github.com/paperwm/PaperWM/blob/10215f57e8b34a044e10b7407cac8fac4b93bbbc/tiling.js#L2120
         // https://gjs-docs.gnome.org/meta8~8_api/meta.windowactor#signal-first-frame
         let firstFrameId = metaWindowActor.connect('first-frame', () => {
@@ -209,6 +212,10 @@ class AwsIndicator extends PanelMenu.Button {
         let unmanagingId = metaWindow.connect('unmanaging', () => {
             // Fix ../gobject/gsignal.c:2732: instance '0x55629xxxxxx' has no handler with id '11000' when disable this extension right after restore apps
             this._signal.disconnectSafely(metaWindowActor, firstFrameId);
+            // Also drop the per-window handlers that may never have fired (shown /
+            // notify::title), so they don't linger on the closing window.
+            this._signal.disconnectSafely(metaWindow, shownId);
+            this._signal.disconnectSafely(metaWindow, titleChangedId);
         });
 
         // The window title might be changing multiple times while the app is starting. 
