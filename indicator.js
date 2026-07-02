@@ -5,7 +5,6 @@ import St from 'gi://St';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
-import Meta from 'gi://Meta';
 import Clutter from 'gi://Clutter';
 
 
@@ -80,7 +79,7 @@ class AwsIndicator extends PanelMenu.Button {
 
     // TODO Move this method and related code to a single .js file
     async _windowCreated(display, metaWindow, userData) {
-        if (!Meta.is_wayland_compositor) {
+        if (!Constants.isWayland) {
             // We call createEnoughWorkspaceAndMoveWindows() if and only if all conditions checked.
             
             // But we give some windows (such as the OS running in VirtualBox) a chance to connect `first-frame` and `shown` signals.
