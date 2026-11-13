@@ -28,6 +28,12 @@ try {
 
 import {PrefsUtils} from '../utils/prefsUtils.js';
 
+// `vertical: true` on St.BoxLayout was deprecated in GNOME 48 (replaced by
+// `orientation: Clutter.Orientation.VERTICAL`) and the old property was removed
+// in GNOME 51. Pick whichever property this shell's St supports.
+const BOX_VERTICAL_KEY = 'orientation' in St.BoxLayout.prototype ? 'orientation' : 'vertical';
+const BOX_VERTICAL_VALUE = BOX_VERTICAL_KEY === 'orientation' ? Clutter.Orientation.VERTICAL : true;
+
 // In ESM, we put variables like `sessionClosedByUser` in an object to share them crossing modules
 export const autocloseObject = {
     sessionClosedByUser: false
@@ -267,7 +273,7 @@ const RunningApplicationListWindow = GObject.registerClass({
                 reactive: true,
                 x_align: Clutter.ActorAlign.CENTER,
                 y_align: Clutter.ActorAlign.CENTER,
-                vertical: true,
+                [BOX_VERTICAL_KEY]: BOX_VERTICAL_VALUE,
                 accessible_role: Atk.Role.DIALOG,
             });
 
@@ -329,7 +335,7 @@ const RunningApplicationListWindow = GObject.registerClass({
             // this.contentLayout = this.dialogLayout.contentLayout;
             // this.buttonLayout = this.dialogLayout.buttonLayout;
             this.contentLayout = new St.BoxLayout({
-                vertical: true,
+                [BOX_VERTICAL_KEY]: BOX_VERTICAL_VALUE,
                 style_class: 'modal-dialog-content-box',
                 y_expand: true,
                 x_align: Clutter.ActorAlign.CENTER,

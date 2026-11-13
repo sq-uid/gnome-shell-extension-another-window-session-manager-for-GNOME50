@@ -191,6 +191,10 @@ export const OpenWindowsTracker = class {
     }
 
     _overrideMetaRestart() {
+        // Meta.restart was removed in mutter 51 (GNOME 51); there is nothing left
+        // to override there, and restoring a non-existent override on disable()
+        // would be harmless but pointless.
+        if (typeof Meta.restart !== 'function') return;
         const that = this;
         _meta_restart = Meta.restart;
         Meta.restart = function (message, context) {
