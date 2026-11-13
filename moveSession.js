@@ -12,7 +12,7 @@ import * as UiHelper from './ui/uiHelper.js';
 import * as FileUtils from './utils/fileUtils.js';
 import * as Log from './utils/log.js';
 import * as DateUtils from './utils/dateUtils.js';
-import { shellVersion } from './constants.js';
+import { shellVersion, isWayland } from './constants.js';
 
 import {WindowTilingSupport} from './windowTilingSupport.js';
 
@@ -133,7 +133,7 @@ export const MoveSession = class {
     async _restoreMonitor(metaWindow, saved_window_session) {
         const currentMonitorIndex = metaWindow.get_monitor();
         // -1 if the window has been recently unmanaged and does not have a monitor
-        if (currentMonitorIndex === -1) {
+        if (currentMonitorIndex === -1 || metaWindow.get_compositor_private() == null) {
             return Promise.resolve(metaWindow);
         }
 
@@ -176,16 +176,29 @@ export const MoveSession = class {
         }
 
         if (toMonitorIndex != null) {
-            return new Promise((resolve, reject) => {
+            return new Promise((resolve) => {
                 // MetaWindow.move_to_monitor() can no longer be assumed to have updated the monitor on return, as under wayland
                 // Wait for the monitor change to take effect
                 // See: https://gitlab.gnome.org/GNOME/gnome-shell/-/commit/1cb01ec5b139da136cac665fc705e4ddd1d926a1
+                let timeoutId = 0;
                 const id = global.display.connect('window-entered-monitor',
                     (dsp, num, w) => {
-                        if (w === metaWindow)
-                            global.display.disconnect(id);
+                        // Only resolve for our window; resolving on any window
+                        // continued the restore before the move settled and, if
+                        // this window never entered, leaked the handler forever.
+                        if (w !== metaWindow) return;
+                        global.display.disconnect(id);
+                        if (timeoutId) GLib.Source.remove(timeoutId);
                         resolve(metaWindow);
                     });
+                // Fallback: if the window closes or never reaches the target
+                // monitor, disconnect and unblock the restore chain instead of hanging.
+                timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 2000, () => {
+                    global.display.disconnect(id);
+                    timeoutId = 0;
+                    resolve(metaWindow);
+                    return GLib.SOURCE_REMOVE;
+                });
                 metaWindow.move_to_monitor(toMonitorIndex);
             });
         }
@@ -258,6 +271,8 @@ export const MoveSession = class {
     }
 
     _changeWorkspace(metaWindow, desktop_number) {
+        if (!this._isWindowRestorable(metaWindow)) return;
+
         const currentFocusedWindow = global.display.get_focus_window();
         metaWindow.change_workspace_by_index(desktop_number, false);
         if (currentFocusedWindow === metaWindow && !Main.layoutManager._inOverview) {
@@ -316,7 +331,22 @@ export const MoveSession = class {
         }
     }
 
+    /**
+     * A window being unmanaged (closing) reports monitor -1 and trips mutter's
+     * `!window->unmanaging` / `which_monitor >= 0` assertions, which then crash
+     * gnome-shell in meta_window_wayland_update_main_monitor. The restore runs
+     * async (first-frame/shown/notify::title), so a window can close across an
+     * `await`; re-check it is still restorable before any native geometry/state op.
+     */
+    _isWindowRestorable(metaWindow) {
+        return metaWindow
+            && metaWindow.get_compositor_private() != null
+            && metaWindow.get_monitor() >= 0;
+    }
+
     _restoreWindowState(metaWindow, saved_window_session) {
+        if (!this._isWindowRestorable(metaWindow)) return;
+
         // window state
         const window_state = saved_window_session.window_state;
         if (window_state.is_above) {
@@ -359,6 +389,8 @@ export const MoveSession = class {
      * @see https://help.gnome.org/users/gnome-help/stable/shell-windows-maximize.html.en
      */
     _restoreWindowGeometry(metaWindow, saved_window_session) {
+        if (!this._isWindowRestorable(metaWindow)) return;
+
         let delay = false;
         const window_state = saved_window_session.window_state;
         const savedMetaMaximized = window_state.meta_maximized;
@@ -369,7 +401,7 @@ export const MoveSession = class {
                 if (currentMetaMaximized) {
                     metaWindow.set_unmaximize_flags(Meta.MaximizeFlags.BOTH);
                     metaWindow.unmaximize();
-                    if (Meta.is_wayland_compositor && !currentMetaMaximized) {
+                    if (isWayland && !currentMetaMaximized) {
                         delay = true;
                     }
                 }
@@ -380,7 +412,7 @@ export const MoveSession = class {
                 const currentMetaMaximized = metaWindow.get_maximized();
                 if (currentMetaMaximized) {
                     metaWindow.unmaximize(currentMetaMaximized);
-                    if (Meta.is_wayland_compositor && currentMetaMaximized !== Meta.MaximizeFlags.BOTH) {
+                    if (isWayland && currentMetaMaximized !== Meta.MaximizeFlags.BOTH) {
                         delay = true;
                     }
                 }
@@ -400,6 +432,10 @@ export const MoveSession = class {
     }
 
     _moveResizeFrame(metaWindow, saved_window_session) {
+        // Guarded because this also runs from a 500ms delayed timeout, by which
+        // point the window may have closed.
+        if (!this._isWindowRestorable(metaWindow)) return;
+
         const window_position = saved_window_session.window_position;
         if (window_position.provider === 'Meta') {
             const to_x = window_position.x_offset;

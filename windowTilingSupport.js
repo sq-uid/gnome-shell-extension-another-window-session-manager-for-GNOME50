@@ -28,6 +28,16 @@ export class WindowTilingSupport {
 
     }
 
+    // The tiled-pair link (_tile_match_awsm / windowAboutToResize) is only torn
+    // down on an explicit untile grab-op, never when a window simply closes. So
+    // these callbacks can fire native ops (raise/move_resize_frame) on a window
+    // that has already been unmanaged, which SIGSEGVs gnome-shell. Re-check first.
+    static _isWindowAlive(metaWindow) {
+        return metaWindow
+            && metaWindow.get_compositor_private() != null
+            && metaWindow.get_monitor() >= 0;
+    }
+
     static prepareToTile(metaWindow, window_tiling) {
         if (!window_tiling) return;
         if (!this._settings.get_boolean('restore-window-tiling')) return;
@@ -44,10 +54,15 @@ export class WindowTilingSupport {
             const raisedId = metaWindow.connect('raised', () => {
                 const raisedTogether = this._settings.get_boolean('raise-windows-together');
                 if (raisedTogether) {
+                    if (!this._isWindowAlive(windowAboutToResize)) return;
                     const anotherWindowRaisedId = this._signalsConnectedMap.get(windowAboutToResize);
-                    windowAboutToResize.block_signal_handler(anotherWindowRaisedId);
-                    windowAboutToResize.raise();
-                    windowAboutToResize.unblock_signal_handler(anotherWindowRaisedId);
+                    if (anotherWindowRaisedId) {
+                        windowAboutToResize.block_signal_handler(anotherWindowRaisedId);
+                        windowAboutToResize.raise();
+                        windowAboutToResize.unblock_signal_handler(anotherWindowRaisedId);
+                    } else {
+                        windowAboutToResize.raise();
+                    }
                 }
             });
             this._signalsConnectedMap.set(metaWindow, raisedId);
@@ -73,7 +88,14 @@ export class WindowTilingSupport {
         
         if (!this._settings.get_boolean('restore-window-tiling')) return;
 
+        // A previous grab may have left a size-changed handler connected (e.g. an
+        // interrupted grab where grab-op-end didn't clear it); drop it first so the
+        // single _sizeChangedId field doesn't leak the old handler.
+        this._disconnectSizeChangedSignal();
+        this._sizeChangedWindow = grabbedWindow;
         this._sizeChangedId = grabbedWindow.connect('size-changed', () => {
+            if (!this._isWindowAlive(windowAboutToResize)) return;
+
             const grabbedWindowRect = grabbedWindow.get_frame_rect();
             const windowAboutToResizeRect = windowAboutToResize.get_frame_rect();
             const grabbedWindowOnLeftSide = grabbedWindowRect.x < windowAboutToResizeRect.x;
@@ -129,11 +151,21 @@ export class WindowTilingSupport {
             this._signals.emit('window-untiled', grabbedWindow, anotherTilingWindow);
         }
 
-        if (this._sizeChangedId) {
-            grabbedWindow.disconnect(this._sizeChangedId);
-            this._sizeChangedId = 0;
-        }
+        this._disconnectSizeChangedSignal();
 
+    }
+
+    static _disconnectSizeChangedSignal() {
+        if (this._sizeChangedId && this._sizeChangedWindow) {
+            // The window may already be disposed; guard the disconnect.
+            try {
+                this._sizeChangedWindow.disconnect(this._sizeChangedId);
+            } catch (e) {
+                // window already gone; the handler died with it
+            }
+        }
+        this._sizeChangedId = 0;
+        this._sizeChangedWindow = null;
     }
 
     static _getWindowAboutToResize(window_tiling) {
@@ -171,7 +203,12 @@ export class WindowTilingSupport {
     static _disconnectRaisedSignals() {
         if (this._signalsConnectedMap) {
             this._signalsConnectedMap.forEach((id, obj) => {
-                obj.disconnect(id);
+                // obj may be a closed/disposed window; guard the disconnect.
+                try {
+                    obj.disconnect(id);
+                } catch (e) {
+                    // window already gone; the handler died with it
+                }
             });
             this._signalsConnectedMap.clear();
         }
@@ -187,6 +224,8 @@ export class WindowTilingSupport {
         this._disconnectRaisedSignals();
 
         this._signalsConnectedMap = null;
+
+        this._disconnectSizeChangedSignal();
 
         if (this._grabOpBeginId) {
             global.display.disconnect(this._grabOpBeginId);

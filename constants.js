@@ -1,7 +1,15 @@
 'use strict';
 
+import GLib from 'gi://GLib';
+
 import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 export const shellVersion = parseFloat(Config.PACKAGE_VERSION);
+
+// Meta.is_wayland_compositor() was removed in mutter-18 (GNOME 50); Meta.is_wayland_compositor
+// is now undefined (always falsy), which inverted every Wayland guard and crashed gnome-shell.
+// Detect the session type directly instead.
+export const isWayland = GLib.getenv('XDG_SESSION_TYPE') === 'wayland'
+    || GLib.getenv('WAYLAND_DISPLAY') != null;
 
 /*
  * GdkModifierType
